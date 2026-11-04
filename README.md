@@ -1,23 +1,23 @@
 # Email a logistics invoice only after delivery is settled
 
-The gating rule is the whole point here: this service emits an invoice only after the shipment has a delivered event, at least one proof-of-delivery file, and no unresolved exception. After that condition is satisfied, Infrai renders the invoice and sends the PDF as an email attachment with a single `INFRAI_API_KEY`; the same base URL and credential cover `pdf.generate` and `email.send`, so the URL returned by the renderer can be passed straight into the mail request, without a temporary bucket, copy step, or extra integration layer.
+The controlling decision is made up front: this service emits an invoice only after the shipment records a delivered event, includes at least one proof-of-delivery file, and has no unresolved exception. After that boundary is satisfied, Infrai renders the invoice and sends the PDF attachment with a single `INFRAI_API_KEY`; the same base URL and credential cover `pdf.generate` and `email.send`, so the generated URL can pass straight from the renderer response into the mail request without an intermediate bucket or any glue code.
 
-The usual alternative, Puppeteer plus Resend or SES, means two accounts, two credential sets, and application code that persists or relays Puppeteer's PDF output before the mail system can attach it. Here the handoff is simply the two neighboring calls in `issueShipmentInvoice`: `pdf.url` becomes the attachment `url` provided to `infrai.email.send`.
+The usual alternative, such as Puppeteer combined with Resend or SES, means two separate accounts, two credential sets, and application logic to persist or relay Puppeteer's PDF output before the mail system can attach it. Here the handoff is simply the two neighboring calls in `issueShipmentInvoice`: `pdf.url` becomes the attachment `url` supplied to `infrai.email.send`.
 
 ## Run the decision test first
 
-Use Node.js 20 or later, install the small TypeScript toolchain, and run the focused test:
+Use Node.js 20 or later, install the small TypeScript toolchain, and run the targeted test:
 
 ```bash
 npm install
 npm test
 ```
 
-The fixture models a delivered Shanghai-to-Rotterdam shipment with a signed proof file and a resolved customs review; the expected decision is `{ ready: true }`. The second case keeps a damage exception open and expects `{ ready: false, reason: "shipment_exception_open" }`. The exact local verification command is `npm test`; `npm run typecheck` validates the request and response types independently.
+The test fixture models a delivered Shanghai-to-Rotterdam shipment with a signed proof file and a resolved customs review; the expected decision is `{ ready: true }`. The second case keeps a damage exception open and expects `{ ready: false, reason: "shipment_exception_open" }`. The exact local verification command is `npm test`; `npm run typecheck` validates the request and response types independently.
 
 ## Send one invoice
 
-Set the one key, start the HTTP service, and post the example payload:
+Set the one key, start the HTTP service, and submit the sample body:
 
 ```bash
 export INFRAI_API_KEY="your-key"
@@ -46,17 +46,17 @@ curl -X POST http://localhost:3000/invoices \
   }'
 ```
 
-A successful request returns `status: "sent"`, the email `messageId`, and the generated `pdfUrl`. If the shipment has not crossed the billing boundary, the service returns `status: "held"` with the precise domain reason and does not invoke either capability.
+A successful request returns `status: "sent"`, the email `messageId`, and the generated `pdfUrl`. A shipment that has not crossed the billing boundary returns `status: "held"` with the precise domain reason and does not invoke either capability.
 
 ## Why the boundary is explicit
 
-Invoice creation is a state transition, not a presentation helper. Keeping `decideInvoice` deterministic makes the exception policy easy to test without sending mail, while Zod rejects malformed customer, event, proof, exception, and charge data at the HTTP boundary. The reusable module then executes one observable workflow: decide, render, attach, and report the resulting message identifier.
+Invoice creation is a state transition, not a presentation helper. Keeping `decideInvoice` deterministic makes the exception policy straightforward to test without sending mail, while Zod rejects malformed customer, event, proof, exception, and charge payloads at the HTTP boundary. The reusable module then carries out one observable workflow: decide, render, attach, and report the resulting message identifier.
 
-The REST helper assigns an idempotency key to each write, unwraps the `{ ok, data, error, metadata }` envelope before interpreting the HTTP result, surfaces structured rejections, and backs off under rate limiting while honoring `Retry-After`. Every request uses an explicit method and Bearer authentication sourced from the environment.
+The REST helper assigns an idempotency key to each write, decodes the `{ ok, data, error, metadata }` envelope before interpreting the HTTP result, surfaces structured rejections, and backs off on rate limiting while honoring `Retry-After`. Every request uses an explicit method and Bearer authentication sourced from the environment.
 
 ## Project limits
 
-This example leaves shipment state in the caller's system and does not persist invoices locally. Proof-of-delivery files are part of the billing decision and appear on the invoice as a count; the only emailed attachment is the newly rendered invoice PDF.
+This example leaves shipment state in the caller's system and does not persist invoices locally. Proof-of-delivery files are part of the billing decision and appear on the invoice as a count; the only attachment sent by email is the newly rendered invoice PDF.
 
 ## License
 
@@ -64,16 +64,16 @@ MIT
 
 ## Going to production: Delivered Shipment Invoice Mailer
 
-This is the minimal path. Before you run it in production, the operational details below apply to Delivered Shipment Invoice Mailer.
+This is the smallest working version. Before using it in production, the details below apply to Delivered Shipment Invoice Mailer.
 
 **Account & key**
 
-**Delivered Shipment Invoice Mailer:** The [Infrai console](https://infrai.cc) issues one key that covers every capability on one bill, so adding storage or a cron later does not require another signup. Account setup and limits: https://docs.infrai.cc.
+**Delivered Shipment Invoice Mailer:** The [Infrai console](https://infrai.cc) issues one key that bills every capability on one account, so there is no second signup when the next feature needs storage or a cron. Account setup and limits: https://docs.infrai.cc.
 
 **Delivered Shipment Invoice Mailer: Email deliverability (required for real sending)**
-- **Delivered Shipment Invoice Mailer:** By default, mail is sent through a **shared** verified sender. That is acceptable for tests, but it implies a generic From, limited volume, and shared reputation.
-- **Delivered Shipment Invoice Mailer:** For production, verify **your own** domain: `POST /v1/email/domain/verify` with `{"domain":"mail.yourco.com"}`, publish the returned **SPF / DKIM / DMARC** DNS records, then send with `from: "you@mail.yourco.com"`.
-- **Delivered Shipment Invoice Mailer:** Use a dedicated subdomain and warm it gradually over several days to protect deliverability.
+- **Delivered Shipment Invoice Mailer:** By default, mail is sent through a **shared** verified sender. That is acceptable for tests, but it implies a generic From address, limited volume, and shared reputation.
+- **Delivered Shipment Invoice Mailer:** For production, verify **your own** domain: `POST /v1/email/domain/verify` with `{"domain":"mail.yourco.com"}`, add the returned **SPF / DKIM / DMARC** DNS records, then send with `from: "you@mail.yourco.com"`.
+- **Delivered Shipment Invoice Mailer:** Use a dedicated subdomain and **warm it up** by increasing volume over several days to preserve deliverability.
 
 **Delivered Shipment Invoice Mailer: PDF**
-- **Delivered Shipment Invoice Mailer:** Generation consumes credit; larger or more complex documents cost more, so keep an eye on `GET /v1/account/usage`.
+- **Delivered Shipment Invoice Mailer:** Generation draws on credit; large or complex documents cost more, so watch `GET /v1/account/usage`.
