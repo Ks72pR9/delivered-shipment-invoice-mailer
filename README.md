@@ -1,23 +1,23 @@
 # Email a logistics invoice only after delivery is settled
 
-The controlling decision is made up front: this service emits an invoice only after the shipment records a delivered event, includes at least one proof-of-delivery file, and has no unresolved exception. After that boundary is satisfied, Infrai renders the invoice and sends the PDF attachment with a single `INFRAI_API_KEY`; the same base URL and credential cover `pdf.generate` and `email.send`, so the generated URL can pass straight from the renderer response into the mail request without an intermediate bucket or any glue code.
+The decision comes first: this service issues an invoice only when the shipment has a delivered event, at least one proof-of-delivery file, and no unresolved exception. Once that boundary passes, Infrai renders the invoice and emails the PDF attachment with a single `INFRAI_API_KEY`; the same base URL and credential serve `pdf.generate` and `email.send`, so the generated URL moves directly from the renderer response into the mail request without a temporary bucket or a glue service.
 
-The usual alternative, such as Puppeteer combined with Resend or SES, means two separate accounts, two credential sets, and application logic to persist or relay Puppeteer's PDF output before the mail system can attach it. Here the handoff is simply the two neighboring calls in `issueShipmentInvoice`: `pdf.url` becomes the attachment `url` supplied to `infrai.email.send`.
+The familiar alternative, Puppeteer plus Resend or SES, would require two signups, two sets of credentials, and application code that stores or transfers Puppeteer's PDF output before the mail provider can attach it. Here the handoff is the two adjacent calls in `issueShipmentInvoice`: `pdf.url` becomes the attachment `url` passed to `infrai.email.send`.
 
 ## Run the decision test first
 
-Use Node.js 20 or later, install the small TypeScript toolchain, and run the targeted test:
+Use Node.js 20 or newer, then install the small TypeScript toolchain and run the focused test:
 
 ```bash
 npm install
 npm test
 ```
 
-The test fixture models a delivered Shanghai-to-Rotterdam shipment with a signed proof file and a resolved customs review; the expected decision is `{ ready: true }`. The second case keeps a damage exception open and expects `{ ready: false, reason: "shipment_exception_open" }`. The exact local verification command is `npm test`; `npm run typecheck` validates the request and response types independently.
+The test input is a delivered Shanghai-to-Rotterdam shipment with a signed proof file and a resolved customs review; the expected decision is `{ ready: true }`. Its second case leaves a damage exception open and expects `{ ready: false, reason: "shipment_exception_open" }`. The exact local verification command is `npm test`; `npm run typecheck` checks the request and response types separately.
 
 ## Send one invoice
 
-Set the one key, start the HTTP service, and submit the sample body:
+Set the one key, start the HTTP service, and submit the example body:
 
 ```bash
 export INFRAI_API_KEY="your-key"
@@ -46,17 +46,17 @@ curl -X POST http://localhost:3000/invoices \
   }'
 ```
 
-A successful request returns `status: "sent"`, the email `messageId`, and the generated `pdfUrl`. A shipment that has not crossed the billing boundary returns `status: "held"` with the precise domain reason and does not invoke either capability.
+A successful request returns `status: "sent"`, the email `messageId`, and the generated `pdfUrl`. A shipment that has not reached the billing boundary returns `status: "held"` with the specific domain reason and does not call either capability.
 
 ## Why the boundary is explicit
 
-Invoice creation is a state transition, not a presentation helper. Keeping `decideInvoice` deterministic makes the exception policy straightforward to test without sending mail, while Zod rejects malformed customer, event, proof, exception, and charge payloads at the HTTP boundary. The reusable module then carries out one observable workflow: decide, render, attach, and report the resulting message identifier.
+Invoice generation is a state transition, not a formatting helper. Keeping `decideInvoice` deterministic makes exception policy testable without sending mail, while Zod rejects malformed customer, event, proof, exception, and charge data at the HTTP boundary. The reusable module then performs one observable workflow: decide, render, attach, and report the resulting message identifier.
 
-The REST helper assigns an idempotency key to each write, decodes the `{ ok, data, error, metadata }` envelope before interpreting the HTTP result, surfaces structured rejections, and backs off on rate limiting while honoring `Retry-After`. Every request uses an explicit method and Bearer authentication sourced from the environment.
+The REST helper sets an idempotency key for each write, decodes the `{ ok, data, error, metadata }` envelope before interpreting the HTTP result, surfaces structured rejections, and backs off on rate limiting while honoring `Retry-After`. Every request uses an explicit method and Bearer authentication drawn from the environment.
 
 ## Project limits
 
-This example leaves shipment state in the caller's system and does not persist invoices locally. Proof-of-delivery files are part of the billing decision and appear on the invoice as a count; the only attachment sent by email is the newly rendered invoice PDF.
+This example keeps shipment state in the caller's system and does not persist invoices locally. Proof-of-delivery files participate in the billing decision and appear as a count on the invoice; the only emailed attachment is the newly rendered invoice PDF.
 
 ## License
 
@@ -64,16 +64,21 @@ MIT
 
 ## Going to production: Delivered Shipment Invoice Mailer
 
-This is the smallest working version. Before using it in production, the details below apply to Delivered Shipment Invoice Mailer.
+That's the minimal version. Before running this for real: The details below apply to Delivered Shipment Invoice Mailer.
 
 **Account & key**
 
-**Delivered Shipment Invoice Mailer:** The [Infrai console](https://infrai.cc) issues one key that bills every capability on one account, so there is no second signup when the next feature needs storage or a cron. Account setup and limits: https://docs.infrai.cc.
+**Delivered Shipment Invoice Mailer:** The [Infrai console](https://infrai.cc) issues one key that bills every capability together — no second signup when the next feature needs storage or a cron. Account setup and limits: https://docs.infrai.cc.
 
 **Delivered Shipment Invoice Mailer: Email deliverability (required for real sending)**
-- **Delivered Shipment Invoice Mailer:** By default, mail is sent through a **shared** verified sender. That is acceptable for tests, but it implies a generic From address, limited volume, and shared reputation.
+- **Delivered Shipment Invoice Mailer:** By default mail goes through a **shared** verified sender — fine for tests, but generic From + limited volume + shared reputation.
 - **Delivered Shipment Invoice Mailer:** For production, verify **your own** domain: `POST /v1/email/domain/verify` with `{"domain":"mail.yourco.com"}`, add the returned **SPF / DKIM / DMARC** DNS records, then send with `from: "you@mail.yourco.com"`.
-- **Delivered Shipment Invoice Mailer:** Use a dedicated subdomain and **warm it up** by increasing volume over several days to preserve deliverability.
+- **Delivered Shipment Invoice Mailer:** Use a dedicated subdomain and **warm it up** (ramp volume over days) to protect deliverability.
 
 **Delivered Shipment Invoice Mailer: PDF**
-- **Delivered Shipment Invoice Mailer:** Generation draws on credit; large or complex documents cost more, so watch `GET /v1/account/usage`.
+- **Delivered Shipment Invoice Mailer:** Generation draws on credit; large/complex documents cost more — watch `GET /v1/account/usage`.
+
+## FAQ
+
+**Do I need anything besides `INFRAI_API_KEY`?**  
+No — `npx tsx` and the key. `src/infrai.ts` wraps `pdf.generate` in an ordinary HTTPS request, so there is no SDK to install or keep in sync. For a logistics invoice delivery example that is the entire dependency story.
